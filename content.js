@@ -67,6 +67,60 @@
   const SHARE_LABEL = 'Copy tweet as image';
   const THREAD_LABEL = 'Copy thread as image';
 
+  class TweetPage {
+    static textSelector = '[data-testid="tweetText"], div[lang], div.whitespace-pre-wrap[dir="auto"]';
+    static quoteSelector = 'div[role="link"]';
+
+    static ownElements(article, selector) {
+      const articleScope = article.matches('article') ? article : article.closest('article');
+      const quoteScope = article.closest(TweetPage.quoteSelector);
+
+      return [...article.querySelectorAll(selector)].filter((element) =>
+        element.closest('article') === articleScope && element.closest(TweetPage.quoteSelector) === quoteScope);
+    }
+
+    static articles() {
+      return [...document.querySelectorAll('article')].filter((article) =>
+        !article.parentElement.closest(`article, ${TweetPage.quoteSelector}`));
+    }
+
+    static textElements(article) {
+      return [...article.querySelectorAll(TweetPage.textSelector)].filter((element) =>
+        !element.closest('[data-testid="User-Name"], [data-testid="card.wrapper"]') &&
+        !element.parentElement.closest(TweetPage.textSelector));
+    }
+
+    static textElement(article) {
+      const articleScope = article.matches('article') ? article : article.closest('article');
+
+      return TweetPage.textElements(article).find((element) =>
+        element.closest('article') === articleScope &&
+        element.closest(TweetPage.quoteSelector) === article.closest(TweetPage.quoteSelector));
+    }
+
+    static statusLink(article) {
+      const statusLinks = TweetPage.ownElements(article, 'a[href*="/status/"]');
+
+      return statusLinks.find((statusLink) => /\/status\/\d+$/.test(statusLink.getAttribute('href')) &&
+        !statusLink.closest(TweetPage.textSelector));
+    }
+
+    static menu(article) {
+      return TweetPage.ownElements(article, '[data-testid="caret"], button[data-slot="xds-menu-trigger"]')
+        .find((button) => button.matches('[data-testid="caret"]') ||
+          button.querySelector('use[href="#icon-more-dots-hor"]'));
+    }
+
+    static quotedArticle(article) {
+      const articleScope = article.matches('article') ? article : article.closest('article');
+      const quoteFrame = [...article.querySelectorAll(TweetPage.quoteSelector)].find((element) =>
+        element.parentElement.closest('article') === articleScope &&
+        element.parentElement.closest(TweetPage.quoteSelector) === article.closest(TweetPage.quoteSelector));
+
+      return quoteFrame && (quoteFrame.querySelector('article') || quoteFrame);
+    }
+  }
+
   // ---------- settings (toolbar popup, options.html) ----------
   const settings = { autoLike: false, autoBookmark: false, autoExpand: false };
   try {
@@ -205,7 +259,8 @@
   }
 
   function tweetInfo(article) {
-    const link = article && article.querySelector('a[href*="/status/"] time')?.closest('a');
+    const link = article && (TweetPage.statusLink(article) ||
+      article.closest('[data-slot="embedded-tweet-frame"]')?.querySelector('a[href*="/status/"]'));
     const m = link && link.getAttribute('href').match(/\/([^/]+)\/status\/(\d+)/);
     if (m) return { user: m[1], id: m[2] };
     const p = location.pathname.match(/\/([^/]+)\/status\/(\d+)/);
@@ -247,7 +302,7 @@
     // Tweets
     // Re-checked on every pass: on page load X can render a tweet before its
     // header icons, and Grok's button can arrive after "···".
-    document.querySelectorAll('article[data-testid="tweet"]').forEach((article) => {
+    TweetPage.articles().forEach((article) => {
       const found = headerStack(article);
       if (!found) return; // header not rendered yet; the next pass retries
       let btn = article.querySelector('.tws-share');
@@ -270,7 +325,7 @@
   // The row holding the "···" menu and its sibling icons (e.g. Grok): climb from
   // the menu button until an ancestor also contains another button.
   function headerStack(article) {
-    const caret = article.querySelector('[data-testid="caret"]');
+    const caret = TweetPage.menu(article);
     // No menu yet, or not laid out (widths read 0): wait for a later pass.
     if (!caret || !caret.getBoundingClientRect().width) return null;
     for (let node = caret.parentElement; node && node !== article; node = node.parentElement) {
@@ -482,26 +537,30 @@
 
   // Last resort: read what's on the page (text may be cut at "Show more").
   function fromDom(article, info) {
-    const nameEl = article.querySelector('[data-testid="User-Name"] a span');
+    const nameEl = article.querySelector('[data-testid="User-Name"] a span') ||
+      TweetPage.ownElements(article, '[dir="auto"].font-semibold')[0];
+    const textElement = TweetPage.textElement(article);
+    const quotedArticle = TweetPage.quotedArticle(article);
     const media = [];
-    article.querySelectorAll('[data-testid="tweetPhoto"] img[src*="/media/"], video[poster]').forEach((el) => {
+    TweetPage.ownElements(article, 'img[src*="pbs.twimg.com/media/"], video[poster]').forEach((el) => {
       if (el.tagName === 'VIDEO') media.push({ type: 'video', url: el.poster });
       else media.push({ type: 'photo', url: el.src });
     });
     return {
       id: info.id,
-      lang: article.querySelector('[data-testid="tweetText"]')?.getAttribute('lang') || '',
+      lang: textElement?.getAttribute('lang') || '',
       user: {
-        name: nameEl ? nameEl.innerText : info.user,
+        name: nameEl ? nameEl.textContent : info.user,
         handle: info.user,
-        avatar: article.querySelector('[data-testid="Tweet-User-Avatar"] img')?.src || '',
-        verified: !!article.querySelector('[data-testid="icon-verified"]'),
+        avatar: (article.querySelector('[data-testid="Tweet-User-Avatar"] img') ||
+          TweetPage.ownElements(article, '.x-avatar img')[0])?.src || '',
+        verified: TweetPage.ownElements(article, '[data-testid="icon-verified"], svg[aria-label="认证账号"], svg[aria-label="Verified account"]').length > 0,
       },
       createdAt: article.querySelector('time')?.getAttribute('datetime'),
-      text: domText(article.querySelector('[data-testid="tweetText"]')),
+      text: domText(textElement),
       links: [],
       media,
-      quote: null,
+      quote: quotedArticle ? fromDom(quotedArticle, tweetInfo(quotedArticle)) : null,
       card: domCard(article),
       counts: {},
     };
@@ -623,26 +682,34 @@
     return m[2] > 30 ? 'dim' : 'dark';
   }
 
-  // Mirror the page: when X is showing a tweet translated (its text element's
-  // lang no longer matches the tweet's own language), use that translated text.
-  // Tweets shown in their original language stay as they are.
+  // Translations can target a language other than X's interface language.
+  // Grok can also omit the text language, so an explicit original-text control
+  // identifies those translations without treating every changed text as one.
   const baseLang = (l) => (l || '').toLowerCase().split('-')[0];
   function pageTranslation(article, t) {
-    const texts = [...article.querySelectorAll('[data-testid="tweetText"]')];
-    const inQuote = (el) => !!el.closest('div[role="link"]');
-    const one = (x, el) => {
-      if (!x || !el || !x.lang) return x;
-      const shown = el.getAttribute('lang');
-      // X translates into its UI language, so only that counts as a translation.
-      if (!shown || baseLang(shown) === baseLang(x.lang) ||
-          baseLang(shown) !== baseLang(document.documentElement.lang)) return x;
-      const text = domText(el);
-      return text ? { ...x, text, links: [], translatedFrom: x.lang } : x;
+    const texts = TweetPage.textElements(article);
+    const quoteScopes = [...new Set(texts.map((element) => element.closest('div[role="link"]')).filter(Boolean))];
+    const one = (tweet, scope) => {
+      if (!tweet || !tweet.lang || !scope) return tweet;
+      const inScope = (element) => (element.closest('div[role="link"]') || article) === scope;
+      const hasTranslation = [...scope.querySelectorAll('button, [role="button"], [data-testid]')]
+        .some((element) => inScope(element) &&
+          (element.getAttribute('data-testid') === 'tweet-text-show-original-link' ||
+            /^(show original|显示原文|顯示原文|原文を表示)$/i.test(element.textContent.trim())));
+      const translatedTexts = texts.filter(inScope).filter((element) => {
+        const shownLanguage = element.getAttribute('lang');
+
+        return (shownLanguage && baseLang(shownLanguage) !== baseLang(tweet.lang)) ||
+          (hasTranslation && domText(element) !== tweet.text);
+      });
+      const translatedText = translatedTexts.map(domText).filter(Boolean).pop();
+
+      return translatedText ? { ...tweet, text: translatedText, links: [], translatedFrom: tweet.lang } : tweet;
     };
-    const main = one(t, texts.find((el) => !inQuote(el)));
-    const quoted = texts.filter(inQuote);
-    let quote = one(t.quote, quoted[0]);
-    if (quote && quote.quote) quote = { ...quote, quote: one(quote.quote, quoted[1]) };
+    const main = one(t, article);
+    let quote = one(t.quote, quoteScopes[0]);
+    if (quote && quote.quote) quote = { ...quote, quote: one(quote.quote, quoteScopes[1]) };
+
     return { ...main, quote };
   }
 
@@ -718,7 +785,11 @@
         await fullArticle(t.id);
         if (hasBody(models.get(t.id))) t = models.get(t.id);
       }
-      return finish(t);
+      const visibleArticle = t.id === info.id ? article :
+        TweetPage.articles()
+          .find((element) => tweetInfo(element).id === t.id);
+
+      return visibleArticle ? pageTranslation(visibleArticle, finish(t)) : finish(t);
     }));
     return TwsCard.renderThread(posts, { theme: pageTheme(), loadImage });
   }
