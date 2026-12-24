@@ -2,3 +2,5 @@
 .claude/
 .env
 *.zip
+node_modules/
+dist/

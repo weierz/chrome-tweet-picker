@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.1.1 — 2026-12-24
+
+- Post image buttons and translated share cards work with X's new page layout, including quoted posts without the previous test identifiers or text language attributes.
+- Share cards use the translation shown by X even when its language differs from the interface language. Grok translations with a missing or unchanged language attribute are recognized when X shows its original-text control.
+- Thread cards also use the translations of posts currently on the page, including their quoted posts. Posts not loaded on the page keep their original text; no translation is requested automatically.
+
 ## 1.1.0 — 2026-11-12
 
 ### New: copy a whole thread as one image
